@@ -1585,11 +1585,21 @@ struct IRPtrTypeBase : IRType
     FIDDLE(baseInst())
     IRType* getValueType() { return (IRType*)getOperand(0); }
 
+    // The access-qualifier and address-space operands are `IRIntLit`s once a `Ptr` type has been
+    // specialized to concrete values, but in a generic (unspecialized) `Ptr<T, access, addrSpace,
+    // L>` (for example the parameter of `loadCoherent` in the core module) they are still
+    // symbolic instructions referring to the generic's `Access`/`AddressSpace` parameters.
+    // Reading them through an unchecked `static_cast<IRIntLit*>` would read the `value` field
+    // out of a non-constant instruction, i.e. unrelated adjacent memory, and turn that garbage
+    // into a concrete `AccessQualifier` or `AddressSpace`. Treat anything that isn't an integer
+    // constant as the default so generic types report `ReadWrite`/`Generic` instead of undefined
+    // garbage.
     AccessQualifier getAccessQualifier()
     {
-        return getOperandCount() > 1
-                   ? (AccessQualifier) static_cast<IRIntLit*>(getOperand(1))->getValue()
-                   : AccessQualifier::ReadWrite;
+        if (getOperandCount() > 1)
+            if (auto intLit = as<IRIntLit>(getOperand(1)))
+                return (AccessQualifier)intLit->getValue();
+        return AccessQualifier::ReadWrite;
     }
 
     bool hasAddressSpace()
@@ -1599,9 +1609,10 @@ struct IRPtrTypeBase : IRType
 
     AddressSpace getAddressSpace()
     {
-        return getOperandCount() > 2
-                   ? (AddressSpace) static_cast<IRIntLit*>(getOperand(2))->getValue()
-                   : AddressSpace::Generic;
+        if (getOperandCount() > 2)
+            if (auto intLit = as<IRIntLit>(getOperand(2)))
+                return (AddressSpace)intLit->getValue();
+        return AddressSpace::Generic;
     }
 
     IRType* getDataLayout() { return getOperandCount() > 3 ? (IRType*)getOperand(3) : nullptr; }
